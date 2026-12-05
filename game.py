@@ -45,6 +45,7 @@ class GeometryDashGame:
         self,
         fps: int = 60,
         ascii_only: bool = False,
+        no_bg: bool = False,
         start_level: Optional[str] = None,
         start_endless: bool = False,
         start_practice: bool = False,
@@ -52,6 +53,7 @@ class GeometryDashGame:
     ) -> None:
         self.fps = max(20, min(120, fps))
         self.ascii_only = ascii_only
+        self.no_bg = no_bg
         self.save = SaveData.load()
         self.levels = get_all_levels()
 
@@ -213,7 +215,12 @@ class GeometryDashGame:
     def run(self) -> None:
         """Run the interactive terminal game loop."""
         with Terminal() as term:
-            renderer = Renderer(term.width, term.height, ascii_only=self.ascii_only)
+            renderer = Renderer(
+                term.width,
+                term.height,
+                ascii_only=self.ascii_only,
+                no_bg=self.no_bg,
+            )
             frame_dt = 1.0 / self.fps
             last_time = time.perf_counter()
 
@@ -233,7 +240,7 @@ class GeometryDashGame:
                 self._handle_input(keys)
                 self._update(dt)
 
-                if term.width < 68 or term.height < 20:
+                if term.width < 44 or term.height < 18:
                     frame = renderer.render_too_small(term.width, term.height)
                 else:
                     frame = self._render(renderer)
@@ -259,7 +266,7 @@ class GeometryDashGame:
                     self.menu_idx = (self.menu_idx - 1) % 6
                 elif k in ("DOWN", "s"):
                     self.menu_idx = (self.menu_idx + 1) % 6
-                elif k in ("ENTER", "SPACE"):
+                elif k in ("ENTER", "SPACE", "TAP"):
                     if self.menu_idx == 0:
                         self.select_autoplay = False
                         self.screen = Screen.LEVEL_SELECT
@@ -285,7 +292,7 @@ class GeometryDashGame:
                     self.level_idx = (self.level_idx + 1) % len(self.levels)
                 elif k == "p" and not self.select_autoplay:
                     self.select_practice = not self.select_practice
-                elif k in ("ENTER", "SPACE"):
+                elif k in ("ENTER", "SPACE", "TAP"):
                     lvl = self.levels[self.level_idx]
                     self._start_level(
                         lvl.id,

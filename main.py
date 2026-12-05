@@ -50,6 +50,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Use pure ASCII characters instead of Unicode block graphics.",
     )
+    parser.add_argument(
+        "--no-bg",
+        action="store_true",
+        help="Use terminal default background color (fixes Android Force Dark Mode white screens).",
+    )
     return parser.parse_args(argv)
 
 
@@ -58,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     game = GeometryDashGame(
         fps=args.fps,
         ascii_only=args.ascii,
+        no_bg=args.no_bg,
         start_level=args.level,
         start_endless=args.endless,
         start_practice=args.practice,

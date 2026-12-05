@@ -180,8 +180,8 @@ class TestRendererAndSave(unittest.TestCase):
         palette = get_palette(save.palette_id)
 
         for ascii_only in (False, True):
-            for w, h in ((80, 24), (120, 36)):
-                r = Renderer(w, h, ascii_only=ascii_only)
+            for w, h in ((56, 55), (80, 24), (120, 36)):
+                r = Renderer(w, h, ascii_only=ascii_only, no_bg=(w == 56))
                 p = PlayerState(x=25.0, y=1.2)
                 particles.emit_burst(25.0, 1.2, (255, 220, 60), count=8)
 

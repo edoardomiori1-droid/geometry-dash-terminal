@@ -200,7 +200,7 @@ class Canvas:
             tx = x + max(2, (w - len(label)) // 2)
             self.text(tx, y, label, (255, 255, 255), fill_bg, True)
 
-    def to_ansi(self) -> str:
+    def to_ansi(self, no_bg: bool = False) -> str:
         """Serialize the entire canvas into a single flicker-free ANSI frame string."""
         out: list[str] = ["\x1b[H"]
         w = self.width
@@ -213,6 +213,9 @@ class Canvas:
         cur_fg: Optional[RGB] = None
         cur_bg: Optional[RGB] = None
         cur_bold: Optional[bool] = None
+
+        if no_bg:
+            out.append("\x1b[49m")
 
         for ry in range(h):
             if ry > 0:
@@ -232,7 +235,7 @@ class Canvas:
                 if fg != cur_fg:
                     out.append(f"\x1b[38;2;{fg[0]};{fg[1]};{fg[2]}m")
                     cur_fg = fg
-                if bg != cur_bg:
+                if not no_bg and bg != cur_bg:
                     out.append(f"\x1b[48;2;{bg[0]};{bg[1]};{bg[2]}m")
                     cur_bg = bg
                 out.append(chars[idx])
@@ -257,9 +260,16 @@ def get_palette(palette_id: str) -> PlayerPalette:
 class Renderer:
     """Renders gameplay, parallax worlds, particles, HUD, and menus."""
 
-    def __init__(self, width: int, height: int, ascii_only: bool = False) -> None:
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        ascii_only: bool = False,
+        no_bg: bool = False,
+    ) -> None:
         self.canvas = Canvas(width, height)
         self.ascii_only = ascii_only
+        self.no_bg = no_bg
 
     def resize(self, width: int, height: int) -> None:
         self.canvas.resize(width, height)
@@ -268,10 +278,11 @@ class Renderer:
         self.canvas.resize(width, height)
         self.canvas.clear((16, 12, 28))
         mid = height // 2
-        self.canvas.text_centered(mid - 1, "TERMINAL TOO SMALL", (255, 95, 95), bold=True)
-        self.canvas.text_centered(mid, f"Current: {width}x{height}  |  Min: 68x20", (220, 225, 240))
-        self.canvas.text_centered(mid + 1, "Resize terminal window or press Q to quit", (150, 165, 195))
-        return self.canvas.to_ansi()
+        self.canvas.text_centered(mid - 2, "TERMINAL TOO SMALL", (255, 95, 95), bold=True)
+        self.canvas.text_centered(mid - 1, f"Current: {width}x{height} | Min: 44x18", (220, 225, 240))
+        self.canvas.text_centered(mid + 1, "Rotate phone or pinch-zoom out", (150, 210, 255))
+        self.canvas.text_centered(mid + 2, "Press Q to quit", (150, 165, 195))
+        return self.canvas.to_ansi(no_bg=self.no_bg)
 
     # ── Gameplay Frame ──────────────────────────────────────────────────────
 
@@ -323,7 +334,7 @@ class Renderer:
         play_h = max(6, ground_y_row - play_top)
 
         # Camera coordinates (world tiles)
-        lead_tiles = min(6.0, max(3.5, (w / TILE_W) * 0.22))
+        lead_tiles = min(5.5, max(2.0, (w / TILE_W) * 0.20))
         cam_x = player.x - lead_tiles
         visible_tiles_h = play_h / TILE_H
         if visible_tiles_h >= level.ceiling_y:
@@ -469,7 +480,7 @@ class Renderer:
         elif won_overlay:
             self._draw_victory_overlay(c, level, attempt, player.jumps, practice_mode, new_best, theme)
 
-        return c.to_ansi()
+        return c.to_ansi(no_bg=self.no_bg)
 
     def _draw_obstacle(
         self,
@@ -703,10 +714,12 @@ class Renderer:
         c.fill_rect(0, 0, w, 2, " ", (220, 230, 245), hud_bg)
 
         # Left: Level name & mode badge
-        title = f" {level.name.upper()} "
-        c.text(1, 0, title, theme.accent, hud_bg, True)
+        compact = w < 68
+        raw_name = level.name.upper()
+        title = f" {raw_name[:12]} " if compact else f" {raw_name} "
+        c.text(0 if compact else 1, 0, title, theme.accent, hud_bg, True)
 
-        badge_x = 2 + len(title)
+        badge_x = (1 if compact else 2) + len(title)
         mode_txt = "SHIP" if player.mode == GameMode.SHIP else "CUBE"
         mode_col = (255, 105, 220) if player.mode == GameMode.SHIP else (100, 255, 145)
         c.text(badge_x, 0, f"[{mode_txt}]", mode_col, hud_bg, True)
@@ -715,39 +728,52 @@ class Renderer:
         if player.gravity_dir == -1:
             c.text(badge_x, 0, "[INV]", (255, 215, 60), hud_bg, True)
             badge_x += 6
-        if practice_mode:
+        if practice_mode and not compact:
             c.text(badge_x, 0, "[PRACTICE]", (75, 255, 145), hud_bg, True)
             badge_x += 11
+        elif practice_mode:
+            c.text(badge_x, 0, "[PR]", (75, 255, 145), hud_bg, True)
+            badge_x += 5
         if autoplay:
-            c.text(badge_x, 0, "[DEMO]", (80, 225, 255), hud_bg, True)
-            badge_x += 7
+            c.text(badge_x, 0, "[AI]" if compact else "[DEMO]", (80, 225, 255), hud_bg, True)
+            badge_x += 5 if compact else 7
 
         # Right: Attempt & Best
         if level.endless:
             score = int(player.x)
-            right_txt = f"SCORE {score:4d}  BEST {max(best_pct, score):4d}  ATT {attempt} "
+            right_txt = (
+                f"SC:{score} B:{max(best_pct, score)} "
+                if compact
+                else f"SCORE {score:4d}  BEST {max(best_pct, score):4d}  ATT {attempt} "
+            )
         else:
-            right_txt = f"BEST {best_pct:3d}%  ATTEMPT {attempt} "
+            pct = max(0, min(100, int((player.x / max(1.0, level.length)) * 100.0)))
+            right_txt = (
+                f"{pct:3d}% A:{attempt} "
+                if compact
+                else f"BEST {best_pct:3d}%  ATTEMPT {attempt} "
+            )
         right_x = max(badge_x + 1, w - len(right_txt))
-        c.text(right_x, 0, right_txt, (205, 215, 235), hud_bg, False)
+        c.text(right_x, 0, right_txt, (205, 215, 235), hud_bg, compact)
 
         # Center: Progress Bar (non-endless) or Speed meter (endless)
         if not level.endless:
             pct = max(0, min(100, int((player.x / max(1.0, level.length)) * 100.0)))
-            bar_space = right_x - badge_x - 8
-            if bar_space >= 10:
+            bar_space = right_x - badge_x - (2 if compact else 8)
+            if bar_space >= 6:
                 bar_w = min(32, bar_space)
-                bx = badge_x + (right_x - badge_x - bar_w - 6) // 2
+                bx = badge_x + (right_x - badge_x - bar_w - (0 if compact else 6)) // 2
                 filled = int(round((pct / 100.0) * bar_w))
                 fill_ch = "#" if self.ascii_only else "━"
                 empty_ch = "-" if self.ascii_only else "─"
                 bar_col = (75, 255, 145) if practice_mode else theme.accent
                 c.text(bx, 0, fill_ch * filled, bar_col, hud_bg, True)
                 c.text(bx + filled, 0, empty_ch * (bar_w - filled), (65, 78, 108), hud_bg, False)
-                c.text(bx + bar_w + 1, 0, f"{pct:3d}%", (255, 255, 255), hud_bg, True)
+                if not compact:
+                    c.text(bx + bar_w + 1, 0, f"{pct:3d}%", (255, 255, 255), hud_bg, True)
         else:
-            spd_txt = f"SPEED {player.speed_mult:.1f}x"
-            if right_x - badge_x > len(spd_txt) + 2:
+            spd_txt = f"{player.speed_mult:.1f}x" if compact else f"SPEED {player.speed_mult:.1f}x"
+            if right_x - badge_x > len(spd_txt) + 1:
                 sx = badge_x + (right_x - badge_x - len(spd_txt)) // 2
                 c.text(sx, 0, spd_txt, (255, 200, 70), hud_bg, True)
 
@@ -765,18 +791,23 @@ class Renderer:
         y = c.height - 1
         bg: RGB = (10, 14, 24)
         c.fill_rect(0, y, c.width, 1, " ", (165, 180, 205), bg)
+        compact = c.width < 68
         if autoplay:
-            hint = " AUTOPLAY DEMO  |  ESC / Q: Back to Menu  |  R: Restart "
+            hint = " AI DEMO | ESC/Q: Menu | R: Retry " if compact else " AUTOPLAY DEMO  |  ESC / Q: Back to Menu  |  R: Restart "
         elif player.mode == GameMode.SHIP:
-            if practice_mode:
-                hint = " SPACE/UP: Fly  |  S/DOWN: Dive  |  Z: Checkpoint  X: Undo  |  R: Retry  P/ESC: Pause "
+            if compact:
+                hint = " TAP/SPACE: Fly | S: Dive | P: Pause "
+            elif practice_mode:
+                hint = " TAP/SPACE/UP: Fly  |  S/DOWN: Dive  |  Z: Checkpoint  X: Undo  |  P/ESC: Pause "
             else:
-                hint = " SPACE/UP/W: Fly Up  |  S/DOWN: Dive  |  R: Restart  |  P/ESC: Pause "
+                hint = " TAP/SPACE/UP: Fly Up  |  S/DOWN: Dive  |  R: Restart  |  P/ESC: Pause "
         else:
-            if practice_mode:
-                hint = " SPACE/UP/W: Jump / Orb  |  Z: Checkpoint  X: Remove  |  R: Retry  P/ESC: Pause "
+            if compact:
+                hint = " TAP/SPACE: Jump | R: Retry | P: Pause "
+            elif practice_mode:
+                hint = " TAP/SPACE/UP: Jump / Orb  |  Z: Checkpoint  X: Remove  |  R: Retry  P: Pause "
             else:
-                hint = " SPACE/UP/W: Jump / Activate Orb  |  R: Quick Restart  |  P/ESC: Pause "
+                hint = " TAP/SPACE/UP: Jump / Activate Orb  |  R: Quick Restart  |  P/ESC: Pause "
         c.text(max(0, (c.width - len(hint)) // 2), y, hint[: c.width], (175, 192, 220), bg, False)
 
     def _draw_pause_overlay(
@@ -786,7 +817,7 @@ class Renderer:
         pause_index: int,
         theme: ColorTheme,
     ) -> None:
-        bw, bh = 36, 11
+        bw, bh = min(c.width - 4, 36), 11
         bx = (c.width - bw) // 2
         by = (c.height - bh) // 2
         bg: RGB = (14, 18, 36)
@@ -804,8 +835,8 @@ class Renderer:
             fg = (255, 255, 255) if sel else (165, 180, 210)
             row_bg = lerp_rgb(bg, theme.accent, 0.35) if sel else bg
             c.fill_rect(bx + 2, by + 3 + idx, bw - 4, 1, " ", fg, row_bg)
-            c.text(bx + 4, by + 3 + idx, txt, fg, row_bg, sel)
-        c.text(bx + 4, by + bh - 2, "UP/DOWN + ENTER  |  ESC: Resume", (130, 148, 180), bg, False)
+            c.text(bx + 4, by + 3 + idx, txt[: bw - 6], fg, row_bg, sel)
+        c.text_centered(by + bh - 2, "UP/DOWN + ENTER | ESC: Resume"[: bw - 4], (130, 148, 180), bg, False)
 
     def _draw_victory_overlay(
         self,
@@ -817,7 +848,7 @@ class Renderer:
         new_best: bool,
         theme: ColorTheme,
     ) -> None:
-        bw, bh = 46, 12
+        bw, bh = min(c.width - 4, 46), 12
         bx = (c.width - bw) // 2
         by = (c.height - bh) // 2
         bg: RGB = (12, 26, 30)
@@ -917,7 +948,7 @@ class Renderer:
         # Footer
         c.fill_rect(0, h - 1, w, 1, " ", (180, 200, 230), (10, 14, 24))
         c.text_centered(h - 1, "UP/DOWN: Navigate   ENTER/SPACE: Select   Q: Quit", (180, 200, 230), (10, 14, 24))
-        return c.to_ansi()
+        return c.to_ansi(no_bg=self.no_bg)
 
     def render_level_select(
         self,
@@ -994,7 +1025,7 @@ class Renderer:
 
         c.fill_rect(0, h - 1, w, 1, " ", (180, 200, 230), (10, 14, 24))
         c.text_centered(h - 1, "LEFT/RIGHT: Switch Level   ENTER/SPACE: Play   P: Practice   ESC: Back", (180, 200, 230), (10, 14, 24))
-        return c.to_ansi()
+        return c.to_ansi(no_bg=self.no_bg)
 
     def render_customize(
         self,
@@ -1062,7 +1093,7 @@ class Renderer:
 
         c.fill_rect(0, h - 1, w, 1, " ", (180, 200, 230), (10, 14, 24))
         c.text_centered(h - 1, "UP/DOWN: Row   LEFT/RIGHT: Change   ENTER/ESC: Save & Back", (180, 200, 230), (10, 14, 24))
-        return c.to_ansi()
+        return c.to_ansi(no_bg=self.no_bg)
 
     def render_help(self) -> str:
         c = self.canvas
@@ -1097,5 +1128,5 @@ class Renderer:
             if ry < cy + ch - 2:
                 c.text(cx + 2, ry, txt[: cw - 4], col, (16, 22, 44), bold)
 
-        c.text_centered(cy + ch - 2, "Press ENTER, SPACE, or ESC to return to Menu", (145, 225, 255), (16, 22, 44), True)
-        return c.to_ansi()
+        c.text_centered(cy + ch - 2, "Press ENTER, SPACE, or TAP to return", (145, 225, 255), (16, 22, 44), True)
+        return c.to_ansi(no_bg=self.no_bg)
